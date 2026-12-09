@@ -1,0 +1,3 @@
+# Keep deployment files identical across checkouts for release checksum verification.
+* -text whitespace=cr-at-eol
+*.exe binary

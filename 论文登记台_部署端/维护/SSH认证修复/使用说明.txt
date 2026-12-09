@@ -1,0 +1,24 @@
+﻿论文登记台 · 成员 SSH 策略修复（管理员）
+
+适用情况
+检查并部署时已看到“paperdesk.zip: OK”，随后提示专用账号 paperdesk-view 可通过额外的 gssapiauthentication 认证，流程停在 Check。
+
+运行
+1. 在已连接内网或 VPN 的管理员 Windows 电脑上完整解压本目录。使用此前成功运行检查的 Windows 账号，该账号已核对并保存服务器主机指纹。
+2. 双击「修复成员SSH策略.cmd」，目标主机、SSH 端口和管理员账号取自部署端的 site.json。按系统 SSH 的提示完成管理员认证。
+3. 阅读预览。需要变更时，输入大写 APPLY 并回车。直接回车会取消。如果当前策略已经满足登记台要求，按脚本提示返回部署即可。
+4. 看到 PAPERDESK_SSH_POLICY_APPLY_OK 或“当前策略已通过检查”后，返回原论文登记台项目，重新双击「检查并部署.cmd」。等部署验证完成，再分发打印路径中的普通成员 ZIP。
+
+服务器上的变更
+脚本检查当前系统 OpenSSH 配置与现场连接上下文，并在写入前用 sshd -t 和 sshd -T -C 验证候选文件。它在 /etc/ssh/sshd_config 末尾追加下列专用账号规则，并请 systemd 平滑重载 sshd。
+
+    Match User paperdesk-view
+        AuthenticationMethods publickey
+        DisableForwarding yes
+
+登记台成员客户端通过受限的 SSH 命令通道访问论文网页。root 和其他服务器账号继续使用各自已有的 SSH 策略。此工具不读写论文数据库。
+
+应用与回退
+首次写入前，控制台会打印 /var/lib/paperdesk-ssh-policy/ 下原配置备份的完整路径。如果应用后复核或重载失败，工具会尝试恢复并重新加载原配置。若工具报告需要人工核实，请保留当前管理员 SSH 会话，并把提示和备份路径交给 SSH 管理员。遇到现有多因素强制规则、专用账户归属冲突或更早的 Match 规则冲突时，请按具体错误核对。
+
+应用卸载后，这段按账号名匹配的 SSH 规则会保留。若将永久停用该专用账号，SSH 管理员可删除以 BEGIN/END PaperDesk managed member SSH policy 标注的整段，验证配置后平滑重载。

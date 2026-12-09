@@ -1,0 +1,50 @@
+.attachment-panel {
+  min-width: 0;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, #dce1da);
+  color: var(--ink, #264d3c);
+}
+.attachment-heading,
+.attachment-row,
+.attachment-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.attachment-heading, .attachment-row { justify-content: space-between; }
+.attachment-heading { flex-wrap: wrap; }
+.attachment-panel h4 { margin: 0; font-size: 14px; }
+.attachment-actions { flex-wrap: wrap; }
+.attachment-actions button { padding: 4px 9px; font-size: 12px; }
+.attachment-empty, .attachment-feedback, .attachment-info small, .attachment-delete-prompt {
+  color: var(--muted, #68736c);
+  font-size: 12px;
+}
+.attachment-empty { margin: 8px 0 0; }
+.attachment-feedback { overflow-wrap: anywhere; }
+.attachment-feedback:not(:empty) { margin-top: 8px; }
+.attachment-error { color: #96394e; }
+.attachment-list { list-style: none; padding: 0; margin: 0; }
+.attachment-row { padding: 7px 0; border-bottom: 1px solid var(--line, #dce1da); }
+.attachment-row:last-child { border-bottom: none; }
+.attachment-info { min-width: 0; }
+.attachment-title { color: var(--ink, #264d3c); text-underline-offset: 2px; overflow-wrap: anywhere; }
+.attachment-info small { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.attachment-row .attachment-actions { flex-shrink: 0; justify-content: flex-end; }
+.attachment-actions .attachment-remove { background: transparent; border-color: transparent; color: var(--muted, #68736c); }
+.attachment-link-form {
+  display: grid;
+  gap: 8px 12px;
+  grid-template-columns: minmax(130px, 2fr) minmax(110px, 1fr) auto;
+  align-items: end;
+  margin: 10px 0;
+}
+.attachment-link-form label { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--muted, #68736c); }
+.attachment-link-form input { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid #c9d2c9; border-radius: 5px; background: #fff; color: #202a25; }
+.attachment-link-form .attachment-actions { min-height: 32px; }
+.attachment-panel [hidden] { display: none !important; }
+@media (max-width: 800px) {
+  .attachment-link-form { grid-template-columns: 1fr; }
+  .attachment-row { flex-wrap: wrap; }
+}

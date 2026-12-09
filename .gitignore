@@ -1,0 +1,24 @@
+# Site settings, credentials, and archives
+site.json
+client.json
+*.key
+*.pem
+*.pfx
+*.p12
+*.zip
+!*.example.json
+.env
+.env.*
+
+# Runtime data and generated output
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.xlsx
+backups/
+output/
+__pycache__/
+*.py[cod]

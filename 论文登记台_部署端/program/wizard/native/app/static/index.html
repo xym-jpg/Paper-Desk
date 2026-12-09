@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>论文登记台</title>
+<script src="/login.js" data-workspace></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/attachments.css">
+<script src="/attachments.js" defer></script>
+<script id="app-script" src="/app.js" defer></script>
+</head>
+<body hidden>
+<header><div class="brand">
+<span class="book" aria-hidden="true">▤</span><strong>论文登记台</strong>
+</div><button id="signer-button" type="button" title="用工号登记和编辑论文">工号登录</button></header>
+<div class="workspace">
+<aside><div class="side-label">研究方向</div>
+<nav id="directions" aria-label="研究方向"></nav>
+<div class="category-session">
+  <button id="category-login" type="button">管理登录</button>
+  <div id="category-account" hidden><span id="category-user" aria-label="管理账号"></span><button id="category-logout" type="button">退出</button></div>
+  <p id="category-status" role="status" hidden></p>
+</div>
+<div id="category-tools" class="category-tools" hidden><button id="add-direction" type="button">新增方向</button><button id="add-module" type="button">新增子模块</button><button id="delete-direction" type="button">删除方向</button><button id="delete-module" type="button">删除子模块</button></div></aside>
+<main><div class="titlebar">
+<div>
+<h1 id="heading">全部论文</h1>
+<p id="summary" aria-live="polite"></p>
+</div>
+<div class="toolbar">
+<button id="show-duplicates" type="button">查看重复链接</button><button id="refresh">刷新</button><button class="primary" id="create">＋ 登记论文</button>
+</div>
+</div>
+<div class="filters">
+<label class="search"><svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"></circle><path d="m15 15 5 5"></path></svg><input type="search" id="search" placeholder="搜索论文、模块或归属人" aria-label="搜索"></label><label>模块<select id="module" aria-label="筛选调研模块"></select></label><button id="toggle-page-details" class="page-details" type="button" disabled>展开本页</button>
+</div>
+<div id="error" role="alert" hidden></div>
+<div class="table-scroll"><table>
+<thead><tr>
+<th>论文 / 工程方案</th>
+<th>调研模块</th>
+<th scope="col" aria-sort="descending"><button id="sort-date" type="button">发布日期<span id="sort-mark" aria-hidden="true">↓</span></button></th>
+<th scope="col"><label class="column-filter" for="reading">阅读状态<select id="reading" aria-label="筛选阅读状态"></select></label></th>
+<th scope="col"><label class="column-filter" for="importance">重要性<select id="importance" aria-label="筛选重要性"></select></label></th>
+<th>归属人</th>
+</tr></thead>
+<tbody id="papers"></tbody>
+</table></div>
+<div id="empty" hidden>没有符合条件的记录</div>
+
+<div class="list-footer">
+  <p id="foot" aria-live="polite"></p>
+  <div class="pagination" role="group" aria-label="论文分页">
+    <label class="page-size-label">每页<select id="page-size" aria-label="每页记录数"><option value="10">10 条</option><option value="20" selected>20 条</option><option value="50">50 条</option></select></label>
+    <button type="button" id="page-prev" aria-label="上一页" disabled>上一页</button>
+    <label class="page-selector"><select id="page-number" aria-label="跳转页码" disabled><option value="1">1</option></select><span id="page-count">/ 1 页</span></label>
+    <button type="button" id="page-next" aria-label="下一页" disabled>下一页</button>
+  </div>
+</div></main>
+</div>
+<dialog id="signer-dialog" aria-labelledby="signer-heading">
+  <form id="signer-form">
+    <div class="dialog-head"><h2 id="signer-heading">工号登录</h2></div>
+    <div class="body-grid"><label class="wide">工号<input id="signer-name" type="text" maxlength="64" required autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="employee-help"></label>
+      <p id="employee-help" class="wide">登记和编辑会记在你填写的工号下。工号由本人填写。共用电脑请在离开前退出。</p>
+      <p id="signer-error" class="wide" role="alert" hidden></p>
+    </div>
+    <div class="dialog-actions">
+      <button id="signer-forget" type="button" hidden>退出工号</button><span></span><button id="signer-cancel" type="button">取消</button><button id="signer-save" type="submit" class="primary">登录</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="category-auth" aria-labelledby="login-caption">
+  <form id="login-form">
+    <div class="dialog-head"><h2 id="login-caption">管理登录</h2><button type="button" id="login-close" aria-label="关闭">×</button></div>
+    <div class="body-grid">
+      <label class="wide">管理账号<input id="login-username" name="username" autocomplete="username" required></label>
+      <label class="wide">密码<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
+    </div>
+    <div id="login-error" role="alert" hidden></div>
+    <div class="dialog-actions"><span></span><button id="login-cancel" type="button">取消</button><button id="login-submit" class="primary" type="submit">登录</button></div>
+  </form>
+</dialog>
+<dialog id="duplicate-dialog" aria-labelledby="duplicate-heading">
+  <div class="dialog-head"><h2 id="duplicate-heading">模块内重复链接</h2><button id="duplicate-close" type="button" aria-label="关闭">×</button></div>
+  <p id="duplicate-summary" role="status"></p>
+  <div id="duplicate-groups"></div>
+</dialog>
+<dialog id="editor" aria-labelledby="caption"><form id="form">
+<div class="dialog-head">
+<h2 id="caption">登记论文</h2>
+<button type="button" id="close" aria-label="关闭">×</button>
+</div>
+<div class="body-grid" id="fields"></div>
+<div id="form-error" role="alert" hidden></div>
+<div class="dialog-actions">
+<button id="remove" type="button" class="danger">删除记录</button><a id="source" target="_blank" rel="noopener noreferrer">打开原文 ↗</a><span></span><button type="button" id="cancel">取消</button><button type="submit" class="primary" id="submit">保存</button>
+</div>
+</form></dialog>
+<dialog id="named-item" aria-labelledby="named-caption">
+  <form id="named-form">
+    <div class="dialog-head"><h2 id="named-caption"></h2><button type="button" id="named-close" aria-label="关闭">×</button></div>
+    <div class="body-grid">
+      <label id="parent-field" class="wide">所属方向<select id="named-parent"></select></label>
+      <label class="wide"><span id="named-label"></span><input id="named-value" type="text" autocomplete="off"></label>
+      <datalist id="owner-options"></datalist>
+    </div>
+    <div id="named-error" role="alert" hidden></div>
+    <div class="dialog-actions"><span></span><button id="named-cancel" type="button">取消</button><button id="named-save" class="primary" type="submit">保存</button></div>
+  </form>
+</dialog>
+<dialog id="delete-category" aria-labelledby="category-caption">
+  <form id="category-form">
+    <div class="dialog-head"><h2 id="category-caption"></h2><button id="category-close" type="button" aria-label="关闭">×</button></div>
+    <div class="body-grid">
+      <label class="wide">研究方向<select id="delete-parent" required></select></label>
+      <label class="wide" id="delete-module-field">子模块<select id="delete-child"></select></label>
+      <p class="wide" id="category-explanation" role="status"></p>
+    </div>
+    <div id="category-error" role="alert" hidden></div>
+    <div class="dialog-actions"><span></span><button id="category-cancel" type="button">取消</button><button id="category-confirm" type="submit" class="danger">确认删除</button></div>
+  </form>
+</dialog>
+<dialog id="confirmation"><h2>删除这条记录？</h2>
+<p id="deletetitle"></p>
+<div class="dialog-actions">
+<button id="keep" type="button">保留记录</button><button id="confirmdelete" class="danger">确认删除</button>
+</div></dialog><div id="toast" role="status"></div>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>论文登记台</title>
+<link rel="stylesheet" href="/login.css">
+<script src="/login.js" defer></script>
+</head>
+<body>
+<main>
+  <form id="signer-form" aria-labelledby="signer-heading">
+    <h1 id="signer-heading">论文登记台</h1>
+    <p id="employee-help">请输入本人工号，登录后即可查看和登记论文。</p>
+    <label for="signer-name">工号</label>
+    <input id="signer-name" type="text" maxlength="64" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="employee-help">
+    <p id="signer-error" role="alert" hidden></p>
+    <button id="signer-save" type="submit">登录</button>
+    <noscript>请启用 JavaScript 后登录。</noscript>
+  </form>
+</main>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "serverHost": "paperdesk.example.invalid",
+  "sshAdmin": "root",
+  "sshPort": 22,
+  "tunnelPort": 17321,
+  "teamPort": 17443,
+  "categoryAdmin": "lead",
+  "outputDir": "output"
+}

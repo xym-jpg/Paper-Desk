@@ -1,0 +1,14 @@
+:root { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #202a25; background: #f6f7f4; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { min-height: 100vh; min-height: 100svh; padding: 24px 16px; display: grid; place-items: center; }
+form { width: min(100%, 370px); background: white; border: 1px solid #dce1da; border-radius: 10px; padding: 30px; }
+h1 { margin: 0; font-size: 25px; }
+p { font-size: 14px; line-height: 1.6; }
+#employee-help { margin: 8px 0 24px; color: #526258; }
+label { display: block; font-size: 14px; margin-bottom: 6px; }
+input, button { font: inherit; width: 100%; border: 1px solid #bac8bc; border-radius: 5px; padding: 10px 12px; }
+button { background: #264d3c; border-color: #264d3c; color: white; margin-top: 16px; cursor: pointer; }
+button:disabled { opacity: .65; cursor: wait; }
+input:focus-visible, button:focus-visible { outline: 2px solid #45765c; outline-offset: 2px; }
+#signer-error { color: #912c26; margin: 10px 0 0; }
