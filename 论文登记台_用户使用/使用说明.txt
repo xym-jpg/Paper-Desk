@@ -1,0 +1,8 @@
+﻿论文登记台 · 普通成员 Windows 启动器
+
+1. 向站点管理员获取成员包，连接公司内网或 VPN。
+2. 使用此目录的 PaperDesk.exe 时，将成员包内的 client.json 与 member-access.key 放在 EXE 旁边。
+3. 双击 PaperDesk.exe，浏览器打开登记台后确认本人真实工号。使用期间保留启动器。
+4. 可以直接解压成员包并运行其中的 Open-PaperDesk.cmd。
+
+成员包包含站点访问凭据，仅在获准成员之间分发。
