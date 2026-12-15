@@ -227,22 +227,33 @@ public sealed class PaperDeskDeviceTunnel : IDisposable {
                 catch (IOException) {} catch (ObjectDisposedException) {}
             });
             check.IsBackground=true; check.Start();
-            if(!check.Join(24000)) throw Problem("network","等待 SSH 设备入口超时，请检查 VPN、SSH 网络和服务器上的论文服务。");
+            if(!check.Join(24000)) throw Problem("network","等待服务器 SSH 入口响应超时。");
             if(ok) return;
             stderrThread.Join(1000);
             string log;
             lock(diagnostic) { log=diagnostic.ToString().ToLowerInvariant(); }
-            if(log.Contains("host key verification failed") || log.Contains("host identification has changed") || log.Contains("host key type found") || log.Contains("host key is known"))
-                throw Problem("hostkey","SSH 主机身份验证失败，请管理员核对服务器主机密钥并重新生成成员包。");
-            if(log.Contains("bad permissions") || log.Contains("unprotected private key") || log.Contains("invalid format") || log.Contains("load key") || log.Contains("identity file") && log.Contains("not accessible"))
-                throw Problem("local","Windows OpenSSH 无法读取此设备的私钥，请检查本机私钥文件及权限。");
-            if(log.Contains("permission denied") || log.Contains("authentication failed"))
-                throw Problem("auth","服务器未接受本机的设备公钥。");
             uint exitCode;
             bool sshFailure=WaitForSingleObject(process,750)==0 && GetExitCodeProcess(process,out exitCode) && exitCode==255;
-            if(sshFailure || log.Contains("could not resolve") || log.Contains("connect to host") || log.Contains("timed out") || log.Contains("kex_exchange_identification") || log.Contains("connection reset"))
-                throw Problem("network","无法通过服务器 SSH 端口建立连接，请确认内网或 VPN 可达。");
-            throw Problem("bridge","服务器没有返回登记台设备入口的就绪标记，请管理员检查设备访问配置及论文服务。");
+            throw DiagnoseFailure(log,sshFailure);
+        }
+        static Exception DiagnoseFailure(string log,bool sshFailure) {
+            if(log.Contains("host key verification failed") || log.Contains("host identification has changed") || log.Contains("host key type found") || log.Contains("host key is known"))
+                return Problem("hostkey","SSH 主机身份验证失败，请管理员核对服务器主机密钥并重新生成成员包。");
+            if(log.Contains("bad permissions") || log.Contains("unprotected private key") || log.Contains("invalid format") || log.Contains("load key") || log.Contains("identity file") && log.Contains("not accessible"))
+                return Problem("local","Windows OpenSSH 无法读取此设备的私钥，请检查本机私钥文件及权限。");
+            if(log.Contains("permission denied") || log.Contains("authentication failed"))
+                return Problem("auth","服务器未接受本机的设备公钥。");
+            if(log.Contains("could not resolve hostname"))
+                return Problem("network","无法解析服务器 SSH 主机名。");
+            if(log.Contains("timed out") || log.Contains("connection timeout") || log.Contains("超时"))
+                return Problem("network","连接服务器 SSH 端口超时。");
+            if(log.Contains("unreachable") || log.Contains("no route to host") || log.Contains("network is down") || log.Contains("不可达") || log.Contains("无法访问的网络") || log.Contains("无法访问的主机"))
+                return Problem("network","无法通过当前网络到达服务器 SSH 端口。");
+            if(log.Contains("connection refused") || log.Contains("积极拒绝"))
+                return Problem("ssh","服务器 SSH 端口拒绝连接，请管理员核对端口与 SSH 服务。");
+            if(sshFailure || log.Contains("connect to host") || log.Contains("kex_exchange_identification") || log.Contains("connection reset"))
+                return Problem("ssh","SSH 连接未能建立，请管理员核对 SSH 端口、服务和连接配置。");
+            return Problem("bridge","服务器没有返回登记台设备入口的就绪标记，请管理员检查设备访问配置及论文服务。");
         }
         public void Relay(TcpClient tcp) {
             var net=tcp.GetStream();

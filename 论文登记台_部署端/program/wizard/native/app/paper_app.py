@@ -165,6 +165,11 @@ def initialize():
             id INTEGER PRIMARY KEY, paper_id INTEGER NOT NULL, attachment_id INTEGER,
             action TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS paper_tags (
+            paper_id INTEGER NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+            direction TEXT NOT NULL, module TEXT NOT NULL,
+            PRIMARY KEY (paper_id, direction, module)
+        )""")
         attachments.initialize(db)
         employee_auth.initialize(db)
         category_auth.initialize(db)
@@ -204,6 +209,40 @@ def paper_classification(db, paper):
         paper['module'] = canonical
 
 
+def read_paper_tags(db, paper_id=None):
+    sql = 'SELECT paper_id,direction,module FROM paper_tags'
+    where, args = ('', ()) if paper_id is None else (' WHERE paper_id=?', (paper_id,))
+    tags = {}
+    for ident, direction, module in db.execute(sql + where + ' ORDER BY direction,module', args):
+        tags.setdefault(ident, []).append({'direction': direction, 'module': module})
+    return tags
+
+
+def save_paper_tags(db, ident, paper, data):
+    primary = (paper['direction'], paper['module'])
+    if 'tags' not in data:
+        # Older clients can edit a paper without resending its tags.
+        db.execute('DELETE FROM paper_tags WHERE paper_id=? AND direction=? AND module=?', (ident, *primary))
+        return
+    tags = data['tags']
+    if not isinstance(tags, list):
+        raise ValueError('请选择有效的专题标签。')
+    catalog = load_catalog(db)
+    selected = set()
+    for tag in tags:
+        if not isinstance(tag, dict):
+            raise ValueError('请选择有效的专题标签。')
+        direction = find_name(catalog['directions'], category_name(tag.get('direction')))
+        module = find_name(catalog['modules'].get(direction, ()), category_name(tag.get('module')))
+        if direction is None or module is None:
+            raise ValueError('专题标签中的方向或子模块不存在。')
+        if (direction, module) != primary:
+            selected.add((direction, module))
+    db.execute('DELETE FROM paper_tags WHERE paper_id=?', (ident,))
+    db.executemany('INSERT INTO paper_tags (paper_id,direction,module) VALUES (?,?,?)',
+                   ((ident, direction, module) for direction, module in sorted(selected)))
+
+
 class CatalogError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -227,12 +266,15 @@ def change_category(db, path, data, *, deleting):
         if canonical is None:
             raise CatalogError(404, label + '不存在。')
         if path == '/api/directions':
-            used = db.execute('SELECT 1 FROM papers WHERE direction=? LIMIT 1', (canonical,))
+            used = db.execute('SELECT 1 FROM papers WHERE direction=? '
+                              'UNION ALL SELECT 1 FROM paper_tags WHERE direction=? LIMIT 1',
+                              (canonical, canonical))
         else:
-            used = db.execute('SELECT 1 FROM papers WHERE direction=? AND module=? LIMIT 1',
-                              (direction, canonical))
+            used = db.execute('SELECT 1 FROM papers WHERE direction=? AND module=? '
+                              'UNION ALL SELECT 1 FROM paper_tags WHERE direction=? AND module=? LIMIT 1',
+                              (direction, canonical, direction, canonical))
         if used.fetchone():
-            raise CatalogError(409, '该' + label + '下还有论文，请先调整这些论文的分类。')
+            raise CatalogError(409, '该' + label + '下还有论文，请先调整相关论文的分类或专题标签。')
         names.remove(canonical)
         if path == '/api/directions':
             del catalog['modules'][canonical]
@@ -386,6 +428,9 @@ class Handler(BaseHTTPRequestHandler):
             if ident is None:
                 result = load_catalog(db)
                 result['papers'] = [dict(row) for row in db.execute('SELECT * FROM papers ORDER BY id')]
+                tags = read_paper_tags(db)
+                for paper in result['papers']:
+                    paper['tags'] = tags.get(paper['id'], [])
                 attachments.add_to_paper_list(db, result['papers'])
                 db.commit()
                 self.send(200, result)
@@ -394,6 +439,7 @@ class Handler(BaseHTTPRequestHandler):
                 paper = dict(row) if row else None
                 if paper is not None:
                     paper['attachments'] = attachments.list_for(db, ident)
+                    paper['tags'] = read_paper_tags(db, ident).get(ident, [])
                 db.commit()
                 if paper is None:
                     self.send(404, {'error': '记录不存在。'})
@@ -419,14 +465,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         actor = self.signature(db)
         if ident is None and self.command == 'POST':
-            data['owner'] = actor
+            data['owner'] = person_name(data['new_owner']) if 'new_owner' in data else actor
             paper = validate(data, creating=True)
             paper_classification(db, paper)
             check_identity(db, paper)
             ident = insert_paper(db, paper)
+            save_paper_tags(db, ident, paper, data)
             self.record_change(db, ident, actor, 'paper.create')
             created = dict(db.execute('SELECT * FROM papers WHERE id=?', (ident,)).fetchone())
             created['attachments'] = []
+            created['tags'] = read_paper_tags(db, ident).get(ident, [])
             db.commit()
             self.send(201, created)
             return
@@ -448,9 +496,11 @@ class Handler(BaseHTTPRequestHandler):
                 check_identity(db, paper, current)
                 db.execute('UPDATE papers SET ' + ','.join(f + '=?' for f in FIELDS)
                            + ',version=version+1 WHERE id=?', [paper[f] for f in FIELDS] + [ident])
+                save_paper_tags(db, ident, paper, data)
                 self.record_change(db, ident, actor, 'paper.edit')
                 saved = dict(db.execute('SELECT * FROM papers WHERE id=?', (ident,)).fetchone())
                 saved['attachments'] = attachments.list_for(db, ident)
+                saved['tags'] = read_paper_tags(db, ident).get(ident, [])
             db.commit()
             self.send(200, saved)
             return

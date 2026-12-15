@@ -17,8 +17,7 @@
 <div class="workspace">
 <aside><div class="side-label">研究方向</div>
 <nav id="directions" aria-label="研究方向"></nav>
-<div class="category-session">
-  <button id="category-login" type="button">管理登录</button>
+<div id="category-session" class="category-session" hidden>
   <div id="category-account" hidden><span id="category-user" aria-label="管理账号"></span><button id="category-logout" type="button">退出</button></div>
   <p id="category-status" role="status" hidden></p>
 </div>
@@ -29,21 +28,24 @@
 <p id="summary" aria-live="polite"></p>
 </div>
 <div class="toolbar">
-<button id="show-duplicates" type="button">查看重复链接</button><button id="refresh">刷新</button><button class="primary" id="create">＋ 登记论文</button>
+<button class="primary" id="create">＋ 登记论文</button>
 </div>
 </div>
 <div class="filters">
-<label class="search"><svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"></circle><path d="m15 15 5 5"></path></svg><input type="search" id="search" placeholder="搜索论文、模块或归属人" aria-label="搜索"></label><label>模块<select id="module" aria-label="筛选调研模块"></select></label><button id="toggle-page-details" class="page-details" type="button" disabled>展开本页</button>
+<label class="search"><svg viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"></circle><path d="m15 15 5 5"></path></svg><input type="search" id="search" placeholder="搜索论文、专题标签或归属人" aria-label="搜索"></label><label>专题标签<select id="tag-filter" aria-label="筛选专题标签"></select></label><button id="toggle-page-details" class="page-details" type="button" disabled>展开本页</button>
 </div>
 <div id="error" role="alert" hidden></div>
 <div class="table-scroll"><table>
 <thead><tr>
 <th>论文 / 工程方案</th>
-<th>调研模块</th>
-<th scope="col" aria-sort="descending"><button id="sort-date" type="button">发布日期<span id="sort-mark" aria-hidden="true">↓</span></button></th>
+<th scope="col"><label class="column-filter">调研模块<select id="module" aria-label="筛选调研模块"></select></label></th>
+<th scope="col" aria-sort="descending"><div class="column-filter">
+<button id="sort-date" type="button">发布日期<span id="sort-mark" aria-hidden="true">↓</span></button>
+<select id="year-filter" aria-label="按发布日期的年份筛选"></select>
+</div></th>
 <th scope="col"><label class="column-filter" for="reading">阅读状态<select id="reading" aria-label="筛选阅读状态"></select></label></th>
 <th scope="col"><label class="column-filter" for="importance">重要性<select id="importance" aria-label="筛选重要性"></select></label></th>
-<th>归属人</th>
+<th scope="col"><label class="column-filter">归属人<select id="owner-filter" aria-label="筛选归属人"></select></label></th>
 </tr></thead>
 <tbody id="papers"></tbody>
 </table></div>
@@ -73,7 +75,7 @@
 </dialog>
 <dialog id="category-auth" aria-labelledby="login-caption">
   <form id="login-form">
-    <div class="dialog-head"><h2 id="login-caption">管理登录</h2><button type="button" id="login-close" aria-label="关闭">×</button></div>
+    <div class="dialog-head"><h2 id="login-caption">分类管理员验证</h2><button type="button" id="login-close" aria-label="关闭">×</button></div>
     <div class="body-grid">
       <label class="wide">管理账号<input id="login-username" name="username" autocomplete="username" required></label>
       <label class="wide">密码<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
@@ -81,11 +83,6 @@
     <div id="login-error" role="alert" hidden></div>
     <div class="dialog-actions"><span></span><button id="login-cancel" type="button">取消</button><button id="login-submit" class="primary" type="submit">登录</button></div>
   </form>
-</dialog>
-<dialog id="duplicate-dialog" aria-labelledby="duplicate-heading">
-  <div class="dialog-head"><h2 id="duplicate-heading">模块内重复链接</h2><button id="duplicate-close" type="button" aria-label="关闭">×</button></div>
-  <p id="duplicate-summary" role="status"></p>
-  <div id="duplicate-groups"></div>
 </dialog>
 <dialog id="editor" aria-labelledby="caption"><form id="form">
 <div class="dialog-head">

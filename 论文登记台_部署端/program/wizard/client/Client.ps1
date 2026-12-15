@@ -28,7 +28,12 @@ try {
     } catch {
         $why = $_.Exception
         while ($why -and !$why.Data.Contains('PaperDeskDeviceFailure')) { $why = $why.InnerException }
-        if ($why -and $why.Data['PaperDeskDeviceFailure'] -eq 'auth') { throw '本站已拒绝此成员包。请向管理员获取当前有效的成员 ZIP。' }
+        if ($why) {
+            switch ($why.Data['PaperDeskDeviceFailure']) {
+                'network' { throw ($why.Message + ' 请确认已连接内网或站点指定的 VPN，然后重新打开登记台。若仍然失败，请联系管理员。') }
+                'auth' { throw '本站已拒绝此成员包。请向管理员获取当前有效的成员 ZIP。' }
+            }
+        }
         throw
     }
     $relay = New-PdRelay '127.0.0.1' $tunnel.Port $pin -SiteKey "$server/$sshPort/$teamPort"
@@ -39,7 +44,7 @@ try {
     Write-Host '请在浏览器确认个人工号，按回车进入。使用期间保留此窗口。'
     Open-PdBrowser ($origin + '/')
     while (!$listening.Wait(500)) {
-        if ($tunnel.HasExited) { throw 'SSH 连接中断。请确认内网或 VPN 后重新打开。' }
+        if ($tunnel.HasExited) { throw 'SSH 连接中断。请检查网络，确认已连接内网或站点指定的 VPN 后重新打开。' }
     }
 } finally {
     try { if ($relay) { $relay.Dispose() } }

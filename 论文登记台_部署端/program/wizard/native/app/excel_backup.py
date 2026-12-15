@@ -52,6 +52,11 @@ def _snapshot(db_path):
         columns = {r[1] for r in db.execute('PRAGMA table_info(papers)')}
         fields = [key if key != 'last_editor' or key in columns else "'' AS last_editor" for key, _, _ in PAPERS]
         papers = db.execute(f"SELECT {','.join(fields)} FROM papers ORDER BY id").fetchall()
+        tags = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_tags'").fetchone():
+            for ident, direction, module in db.execute('SELECT paper_id,direction,module FROM paper_tags ORDER BY direction,module'):
+                tags.setdefault(ident, []).append(f'{direction}-{module}')
+        papers = [(*row, '、'.join(tags.get(row['id'], ()))) for row in papers]
         catalog = dict(db.execute("SELECT name,value FROM metadata WHERE name IN ('directions','modules')"))
         modules = json.loads(catalog["modules"])
         categories = [(d, m) for d in dict.fromkeys([*json.loads(catalog["directions"]), *modules])
@@ -63,7 +68,7 @@ def _snapshot(db_path):
             "a.name,a.url,a.filename,a.size,a.created_at FROM attachments a "
             "LEFT JOIN papers p ON p.id=a.paper_id ORDER BY a.paper_id,a.id"
         ).fetchall()
-    return [("论文登记", PAPERS, papers), ("方向与子模块", CATEGORIES, categories), ("论文成果", OUTPUTS, outputs)]
+    return [("论文登记", PAPERS + [("tags", "其他专题标签", 42)], papers), ("方向与子模块", CATEGORIES, categories), ("论文成果", OUTPUTS, outputs)]
 
 
 def _xml(root):

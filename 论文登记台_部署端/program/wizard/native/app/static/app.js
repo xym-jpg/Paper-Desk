@@ -49,7 +49,7 @@ function configureEmployeePrompt() {
   field.setCustomValidity('');
   $('#signer-heading').textContent = '切换工号';
   $('#signer-save').textContent = '切换';
-  $('#employee-help').textContent = '新登记的论文自动归属当前工号，编辑会记录当前工号。共用电脑请在离开前退出。';
+  $('#employee-help').textContent = '归属人默认是当前工号，可修改。编辑时会记录当前工号。共用电脑请在离开前退出。';
   $('#signer-forget').hidden = false;
   $('#signer-error').hidden = true;
   field.focus();
@@ -188,7 +188,7 @@ async function request(path,method='GET',data){
  return json;
 }
 function toast(s){clearTimeout(toastTimer);$('#toast').textContent=s;$('#toast').style.display='block';toastTimer=setTimeout(()=>$('#toast').style.display='none',2200);}
-function err(e){$('#error').hidden=false;$('#error').textContent=e.message;}
+function err(e){delete $('#error').dataset.automatic;$('#error').hidden=false;$('#error').textContent=e.message;}
 function registeredModules(parent) {
   const modules = Object.prototype.hasOwnProperty.call(data.modules, parent) ? data.modules[parent] : [];
   return Array.isArray(modules) ? modules : [];
@@ -196,6 +196,33 @@ function registeredModules(parent) {
 
 function allModules(parent) {
   return parent ? registeredModules(parent) : [...new Set(data.directions.flatMap(registeredModules))];
+}
+
+function paperTopics(paper) {
+  return [{direction:paper.direction, module:paper.module}, ...(paper.tags || [])];
+}
+
+function topicLabel(topic) {
+  return topic.direction + '-' + topic.module;
+}
+
+function topicKey(topic) {
+  return JSON.stringify([topic.direction, topic.module]);
+}
+
+function catalogTopics(parent = '') {
+  const directions = parent ? [parent] : data.directions;
+  return directions.flatMap(d => registeredModules(d).map(module => ({direction:d, module})));
+}
+
+function setTopicChoices(select, topics, placeholder) {
+  const selected = select.value;
+  select.replaceChildren(new Option(placeholder, ''), ...topics.map(t => new Option(topicLabel(t), topicKey(t))));
+  select.value = topics.some(t => topicKey(t) === selected) ? selected : '';
+}
+
+function hasTopic(paper, parent, module = '') {
+  return paperTopics(paper).some(t => (!parent || t.direction === parent) && (!module || t.module === module));
 }
 
 function setChoices(select, items, placeholder, selected) {
@@ -212,6 +239,7 @@ function showSessionMessage(text) {
   const message = $('#category-status');
   message.textContent = text;
   message.hidden = !text;
+  $('#category-session').hidden = !categoryUser && !text;
 }
 
 function updateEntryHint() {
@@ -227,7 +255,7 @@ function updateEntryHint() {
 function showCategoryUser(user) {
   const before = categoryUser;
   categoryUser = typeof user === 'string' && user ? user : null;
-  $('#category-login').hidden = !!categoryUser;
+  $('#category-session').hidden = !categoryUser && $('#category-status').hidden;
   $('#category-account').hidden = !categoryUser;
   $('#category-user').textContent = categoryUser || '';
   $('#category-tools').hidden = !categoryUser;
@@ -251,11 +279,8 @@ async function checkCategorySession() {
     const previous = showCategoryUser(result.user);
     if (previous && !categoryUser) showSessionMessage('管理会话已结束，请重新登录。');
     return !!categoryUser;
-  } catch {
-    if (sequence === sessionSequence) {
-      const previous = showCategoryUser(null);
-      if (previous) showSessionMessage('暂时无法确认管理登录状态。');
-    }
+  } catch (error) {
+    if (sequence === sessionSequence && (error.status === 401 || error.status === 403)) rejectCategoryAccess();
     return false;
   }
 }
@@ -266,12 +291,22 @@ function rejectCategoryAccess() {
   showSessionMessage('管理权限已失效，请重新登录。');
 }
 
-$('#category-login').onclick = async () => {
-  if (!await requireEmployee()) return;
+function catalogLinkRequested() {
+  return location.hash.slice(1).split('&').includes('catalog-admin');
+}
+
+async function openCatalogFromLink() {
+  if (!catalogLinkRequested() || !await requireEmployee() || !catalogLinkRequested()) return;
+  await checkCategorySession();
+  if (window.paperdeskGate.leaving || !catalogLinkRequested()) return;
+  const remaining = location.hash.slice(1).split('&').filter(part => part && part !== 'catalog-admin');
+  history.replaceState(history.state, '', location.pathname + location.search + (remaining.length ? '#' + remaining.join('&') : ''));
+  if (categoryUser || $('#category-auth').open) return;
   $('#login-error').hidden = true;
   $('#category-auth').showModal();
   $('#login-username').focus();
-};
+}
+window.addEventListener('hashchange', () => openCatalogFromLink().catch(err));
 $('#login-cancel').onclick = $('#login-close').onclick = () => $('#category-auth').close();
 $('#category-auth').onclose = () => {
   $('#login-password').value = '';
@@ -313,7 +348,7 @@ $('#category-logout').onclick = async () => {
     await request(categorySessionPath, 'DELETE', {});
     showCategoryUser(null);
     showSessionMessage('');
-    $('#category-login').focus();
+    $('#signer-button').focus();
   } catch (error) {
     showSessionMessage('退出失败。' + error.message);
   } finally {
@@ -323,11 +358,47 @@ $('#category-logout').onclick = async () => {
 };
 
 let refreshSequence = 0;
-async function reload() {
-  if (!employeeId || window.paperdeskGate.leaving) return;
+let foregroundLoads = 0;
+
+function backgroundUpdatePaused() {
+  return document.hidden || changingEmployee || document.querySelector(
+    'dialog[open], .attachment-link-form:not([hidden]), .attachment-delete-prompt, ' +
+    '.attachment-panel[aria-busy="true"], input[data-choosing-file], #papers .state:disabled'
+  ) || (CSS.supports('selector(select:open)') && document.querySelector('select:open'));
+}
+
+function listFocusKey(node) {
+  if (node.parentElement === $('#directions')) return JSON.stringify(['direction', node.dataset.direction]);
+  const row = node.closest('#papers tr');
+  if (!row) return '';
+  const detail = node.closest('.attachment-row')?.dataset.attachmentId;
+  const action = node.tagName === 'A' ? node.getAttribute('href') :
+    node.matches('button:not(.paper):not(.owner-name)') ? node.textContent : '';
+  return JSON.stringify([row.id || row.dataset.id, node.closest('td').cellIndex, detail, node.tagName, action]);
+}
+
+async function reload({background = false} = {}) {
+  if (!employeeId || window.paperdeskGate.leaving || (background && (foregroundLoads || backgroundUpdatePaused()))) return;
   const sequence = ++refreshSequence;
-  const snapshot = await request('/api/papers');
-  if (sequence !== refreshSequence || window.paperdeskGate.leaving) return;
+  const employee = employeeId;
+  if (!background) foregroundLoads++;
+  let snapshot;
+  try {
+    snapshot = await request('/api/papers');
+  } finally {
+    if (!background) foregroundLoads--;
+  }
+  if (sequence !== refreshSequence || employee !== employeeId || window.paperdeskGate.leaving) return;
+  if (background && backgroundUpdatePaused()) return;
+  const error = $('#error');
+  if (!background || error.dataset.automatic) {
+    error.hidden = true;
+    delete error.dataset.automatic;
+  }
+  if (background && JSON.stringify(data) === JSON.stringify(snapshot)) return;
+  const focus = background && document.activeElement;
+  const focusKey = focus && listFocusKey(focus);
+  const focusedPaper = focus && focus.closest('#papers tr')?.dataset.id;
   data = snapshot;
   if (!data.directions.includes(direction)) direction = '';
   const hasDirections = data.directions.length > 0;
@@ -336,15 +407,19 @@ async function reload() {
   $('#add-module').disabled = !hasDirections;
   $('#delete-direction').disabled = !hasDirections;
   $('#delete-module').disabled = !allModules('').length;
-  $('#error').hidden = true;
   nav();
-  setChoices($('#module'), allModules(direction), '全部模块', $('#module').value);
+  updateTableFilters();
   if ($('#editor').open) updateEditorCategories(input('direction').value, input('module').value);
   if ($('#delete-category').open) updateDeleteChoices($('#delete-parent').value, $('#delete-child').value);
-  render();
+  render({background});
+  if (focusKey && !focus.isConnected) {
+    const controls = document.querySelectorAll('#directions button, #papers button, #papers select, #papers a');
+    const target = [...controls].find(node => listFocusKey(node) === focusKey);
+    (target || document.getElementById('paper-toggle-' + focusedPaper) || $('#search')).focus({preventScroll:true});
+  }
 }
 function nav(){const n=$('#directions');n.replaceChildren();for(const d of ['',...data.directions]){
- const b=el('button'),t=el('span',d||'全部论文'),count=d?data.papers.filter(p=>p.direction===d).length:data.papers.length;b.append(t,el('small',String(count)));b.classList.toggle('active',d===direction);b.onclick=()=>{direction=d;$('#module').value='';choices($('#module'),allModules(d),'全部模块');nav();render();};n.append(b);
+ const b=el('button'),t=el('span',d||'全部论文'),count=d?data.papers.filter(p=>hasTopic(p,d)).length:data.papers.length;b.dataset.direction=d;b.append(t,el('small',String(count)));b.classList.toggle('active',d===direction);b.onclick=()=>{direction=d;$('#module').value='';updateTableFilters();nav();render();};n.append(b);
 }}
 async function quick(p,k,select){select.disabled=true;try{await request('/api/papers/'+p.id,'PUT',{...p,[k]:select.value});await reload();toast('已保存');}catch(e){await reload().catch(()=>{});err(e);}finally{select.disabled=false;}}
 function paintState(select, key) {
@@ -373,8 +448,29 @@ let pageNumber = 1;
 let pageSize = Number($('#page-size').value);
 let newestFirst = true;
 const expandedIds = new Set();
-let visiblePaperIds = [];
+let visiblePapers = [];
 let previousFilters = '';
+
+function publicationYear(value) {
+  return /^(\d{4})(?=$|[-/.年])/.exec(String(value || '').trim())?.[1] || '';
+}
+
+function paperOwners(paper) {
+  return (paper.owner || '').split('、').map(name => name.trim()).filter(Boolean);
+}
+
+function ownerNames(papers) {
+  return [...new Set(papers.flatMap(paperOwners))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+function updateTableFilters() {
+  const papers = direction ? data.papers.filter(paper => hasTopic(paper, direction)) : data.papers;
+  const years = [...new Set(papers.map(paper => publicationYear(paper.published)).filter(Boolean))].sort().reverse();
+  setChoices($('#module'), allModules(direction), '全部模块', $('#module').value);
+  choices($('#year-filter'), years, '全部年份');
+  choices($('#owner-filter'), ownerNames(papers), '全部归属人');
+  setTopicChoices($('#tag-filter'), catalogTopics(direction), '全部标签');
+}
 
 function publicationTime(value) {
   const parts = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(String(value || '').trim());
@@ -421,10 +517,8 @@ function paperRow(paper) {
   toggle.setAttribute('aria-expanded', String(expandedIds.has(paper.id)));
   if (expandedIds.has(paper.id)) toggle.setAttribute('aria-controls', 'paper-detail-' + paper.id);
   toggle.onclick = () => {
-    if (expandedIds.has(paper.id)) expandedIds.delete(paper.id);
-    else expandedIds.add(paper.id);
-    render();
-    document.getElementById(toggle.id)?.focus({preventScroll: true});
+    setDetailsExpanded(paper, !expandedIds.has(paper.id));
+    updatePageDetailsButton();
   };
   title.append(toggle);
   if (paper.short_name && paper.title && paper.short_name !== paper.title) {
@@ -441,9 +535,25 @@ function paperRow(paper) {
     link.setAttribute('aria-label', name + (isProject ? '的工程链接' : '的原文链接'));
     title.append(link);
   }
+  if (paper.tags?.length) {
+    const labels = el('div');
+    labels.className = 'paper-topics';
+    for (const topic of paperTopics(paper)) {
+      if (!topic.module) continue;
+      const label = el('span', topicLabel(topic));
+      label.className = 'topic-label';
+      labels.append(label);
+    }
+    title.append(labels);
+  }
+  const modules = [...new Set(paperTopics(paper)
+    .filter(topic => !direction || topic.direction === direction)
+    .map(topic => topic.module).filter(Boolean))];
+  const moduleCell = el('td', modules.join('、') || '—');
+  moduleCell.className = 'paper-modules';
   const date = el('td', paper.published || '—');
   date.className = 'date';
-  row.append(title, el('td',paper.module || '—'), date, selectState(paper,'reading',statuses), selectState(paper,'importance',levels), ownerCell(paper));
+  row.append(title, moduleCell, date, selectState(paper,'reading',statuses), selectState(paper,'importance',levels), ownerCell(paper));
   const labels = ['论文','模块','发布日期','阅读状态','重要性','归属人'];
   [...row.cells].forEach((cell, i) => { cell.dataset.label = labels[i]; });
   return row;
@@ -453,6 +563,7 @@ function paperDetails(paper) {
   const row = el('tr');
   row.className = 'detail-row';
   row.id = 'paper-detail-' + paper.id;
+  row.dataset.id = paper.id;
   const cell = el('td');
   cell.colSpan = 6;
   const section = el('section');
@@ -471,17 +582,19 @@ function paperDetails(paper) {
   const details = el('dl');
   details.className = 'detail-fields';
   const fields = [
-    ['short_name','论文简称'],['direction','调研方向'],['module','调研模块'],
+    ['short_name','论文简称'],['direction','调研方向'],['module','调研模块'],['topics','专题标签'],
     ['published','发布日期'],['owner','归属人'],['last_editor','最近编辑人'],['reading','阅读状态'],['importance','重要性'],
     ['reference','arXiv 编号 / 工程引用'],['url','原文链接'],
     ['problem','核心问题 / 技术路线'],['mechanism','核心机制与创新点'],
     ['evidence','关键量化证据与适用边界'],['notes','阅读笔记']
   ];
   for (const [key, label] of fields) {
-    const value = paper[key];
+    const value = key === 'topics'
+      ? paperTopics(paper).filter(topic => topic.module).map(topicLabel).join('、')
+      : paper[key];
     if (!value || (key === 'short_name' && value === title.textContent)) continue;
     const group = el('div');
-    if (['reference','url','problem','mechanism','evidence','notes'].includes(key)) group.className = 'detail-wide';
+    if (['topics','reference','url','problem','mechanism','evidence','notes'].includes(key)) group.className = 'detail-wide';
     const description = el('dd');
     if ((key === 'url' || key === 'reference') && validOriginalUrl(value)) description.append(externalLink(value,value));
     else description.textContent = value;
@@ -499,6 +612,28 @@ function paperDetails(paper) {
   return row;
 }
 
+function setDetailsExpanded(paper, open) {
+  if (expandedIds.has(paper.id) === open) return;
+  const toggle = document.getElementById('paper-toggle-' + paper.id);
+  const detailId = 'paper-detail-' + paper.id;
+  if (open) {
+    toggle.closest('tr').after(paperDetails(paper));
+    expandedIds.add(paper.id);
+    toggle.setAttribute('aria-controls', detailId);
+  } else {
+    document.getElementById(detailId)?.remove();
+    expandedIds.delete(paper.id);
+    toggle.removeAttribute('aria-controls');
+  }
+  toggle.setAttribute('aria-expanded', String(open));
+}
+
+function updatePageDetailsButton() {
+  const toggle = $('#toggle-page-details');
+  toggle.disabled = visiblePapers.length === 0;
+  toggle.textContent = visiblePapers.length && visiblePapers.every(paper => expandedIds.has(paper.id)) ? '收起本页' : '展开本页';
+}
+
 function updatePagination(matches, first, totalPages) {
   $('#foot').textContent = matches ? ('第 ' + (first + 1) + '–' + Math.min(first + pageSize,matches) + ' 条，共 ' + matches + ' 条') : '共 0 条记录';
   const select = $('#page-number');
@@ -514,37 +649,46 @@ function updatePagination(matches, first, totalPages) {
   $('#page-next').disabled = pageNumber >= totalPages;
 }
 
-function render() {
+function render({background = false} = {}) {
   const query = $('#search').value.trim().toLowerCase();
   const module = $('#module').value;
   const reading = $('#reading').value;
   const importance = $('#importance').value;
-  const filters = JSON.stringify([direction,query,module,reading,importance]);
+  const year = $('#year-filter').value;
+  const owner = $('#owner-filter').value;
+  const tag = $('#tag-filter').value;
+  const filters = JSON.stringify([direction,query,module,reading,importance,year,owner,tag]);
   if (filters !== previousFilters) {
     previousFilters = filters;
     pageNumber = 1;
     expandedIds.clear();
   }
-  const docs = data.papers.filter(paper => !direction || paper.direction === direction);
+  const docs = data.papers.filter(paper => !direction || hasTopic(paper, direction));
   const rows = docs.filter(paper =>
-    (!module || paper.module === module) &&
+    ((!module && !tag) || paperTopics(paper).some(topic =>
+      (!direction || topic.direction === direction) &&
+      (!module || topic.module === module) &&
+      (!tag || topicKey(topic) === tag)
+    )) &&
     (!reading || paper.reading === reading) &&
     (!importance || paper.importance === importance) &&
-    (!query || schema.some(([key]) => String(paper[key] || '').toLowerCase().includes(query)))
+    (!year || publicationYear(paper.published) === year) &&
+    (!owner || paperOwners(paper).includes(owner)) &&
+    (!query || schema.some(([key]) => String(paper[key] || '').toLowerCase().includes(query)) ||
+      paperTopics(paper).some(topic => topic.module && topicLabel(topic).toLowerCase().includes(query)))
   ).sort(comparePublication);
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   pageNumber = Math.max(1, Math.min(pageNumber, totalPages));
   const first = (pageNumber - 1) * pageSize;
   const visible = rows.slice(first,first + pageSize);
-  visiblePaperIds = visible.map(paper => paper.id);
-  for (const id of expandedIds) if (!visiblePaperIds.includes(id)) expandedIds.delete(id);
-  const allOpen = visible.length > 0 && expandedIds.size === visible.length;
-  $('#toggle-page-details').disabled = !visible.length;
-  $('#toggle-page-details').textContent = allOpen ? '收起本页' : '展开本页';
+  visiblePapers = visible;
+  const retainedIds = new Set((background ? data.papers : visible).map(paper => paper.id));
+  for (const id of expandedIds) if (!retainedIds.has(id)) expandedIds.delete(id);
+  updatePageDetailsButton();
   $('#heading').textContent = direction ? direction + '方向' : '全部论文';
   $('#summary').textContent = docs.length + ' 条记录　·　' + docs.filter(paper => paper.reading === '已读').length + ' 条已读';
   $('#empty').hidden = rows.length > 0;
-  $('#sort-date').parentElement.setAttribute('aria-sort',newestFirst ? 'descending' : 'ascending');
+  $('#sort-date').closest('th').setAttribute('aria-sort',newestFirst ? 'descending' : 'ascending');
   $('#sort-mark').textContent = newestFirst ? '↓' : '↑';
   const sortLabel = newestFirst ? '发布日期从新到旧，点击切换为从旧到新' : '发布日期从旧到新，点击切换为从新到旧';
   $('#sort-date').title = sortLabel;
@@ -559,10 +703,9 @@ function render() {
 }
 
 $('#toggle-page-details').onclick = () => {
-  const alreadyOpen = visiblePaperIds.every(id => expandedIds.has(id));
-  if (alreadyOpen) expandedIds.clear();
-  else visiblePaperIds.forEach(id => expandedIds.add(id));
-  render();
+  const open = visiblePapers.some(paper => !expandedIds.has(paper.id));
+  for (const paper of visiblePapers) setDetailsExpanded(paper, open);
+  updatePageDetailsButton();
 };
 $('#sort-date').onclick = () => {
   newestFirst = !newestFirst;
@@ -608,7 +751,7 @@ async function openNamed(kind, paper = null) {
     setChoices($('#named-parent'), data.directions, '请选择方向', selected);
   }
   if (kind === 'owner') {
-    const names = [...new Set(data.papers.flatMap(item => (item.owner || '').split('、')).map(s => s.trim()).filter(Boolean))];
+    const names = ownerNames(data.papers);
     $('#owner-options').replaceChildren(...names.map(name => new Option(name, name)));
     input.setAttribute('list', 'owner-options');
   }
@@ -679,14 +822,15 @@ $('#named-form').onsubmit = async event => {
 };
 
 function editorField([key, label, type], value, creating) {
-  const createLabels = {title:'论文名称',url:'原文链接',direction:'调研方向',module:'调研模块'};
+  const createLabels = {title:'论文名称',url:'原文链接',direction:'调研方向',module:'调研模块',owner:'归属人'};
   const wrapper = el('label', creating ? createLabels[key] : label);
   const isSelect = ['direction','module','reading','importance'].includes(type);
   const multiline = !creating && type === 'long';
   const node = el(isSelect ? 'select' : multiline ? 'textarea' : 'input');
   node.id = 'field-' + key;
   node.name = key;
-  node.required = creating;
+  node.required = creating || key === 'owner';
+  if (key === 'owner') node.placeholder = '姓名或工号，多人用顿号分隔';
   if (multiline || (creating && ['title','url'].includes(key))) wrapper.className = 'wide';
   if (type === 'reading' || type === 'importance') {
     choices(node, type === 'reading' ? statuses : levels);
@@ -711,6 +855,52 @@ function editorField([key, label, type], value, creating) {
   return wrapper;
 }
 
+let draftTopics = [];
+
+function createTopicEditor() {
+  const group = el('fieldset');
+  group.className = 'wide editor-topics';
+  const list = el('div');
+  list.id = 'chosen-topics';
+  list.className = 'paper-topics';
+  const choice = el('select');
+  choice.id = 'choose-topic';
+  choice.setAttribute('aria-label', '添加专题标签');
+  choice.onchange = () => {
+    if (!choice.value) return;
+    const [direction, module] = JSON.parse(choice.value);
+    draftTopics.push({direction, module});
+    refreshTopicEditor();
+  };
+  group.append(el('legend', '其他专题标签'), list, choice);
+  return group;
+}
+
+function refreshTopicEditor() {
+  const choice = $('#choose-topic');
+  if (!choice) return;
+  const primary = topicKey({direction:input('direction').value, module:input('module').value});
+  const chosen = new Set(draftTopics.map(topicKey));
+  chosen.add(primary);
+  setTopicChoices(choice, catalogTopics().filter(t => !chosen.has(topicKey(t))), '添加研究方向-子模块');
+  choice.disabled = choice.options.length <= 1;
+  const list = $('#chosen-topics');
+  list.replaceChildren();
+  for (const [index, topic] of draftTopics.entries()) {
+    if (topicKey(topic) === primary) continue;
+    const remove = el('button', topicLabel(topic) + ' ×');
+    remove.type = 'button';
+    remove.className = 'topic-label';
+    remove.setAttribute('aria-label', '移除标签 ' + topicLabel(topic));
+    remove.onclick = () => {
+      draftTopics.splice(index, 1);
+      refreshTopicEditor();
+      choice.focus({preventScroll:true});
+    };
+    list.append(remove);
+  }
+}
+
 function updateEditorCategories(parent, module) {
   const previousDirection = input('direction').value;
   const previousModule = input('module').value;
@@ -720,6 +910,7 @@ function updateEditorCategories(parent, module) {
   const placeholder = !selected ? '请先选择方向' : modules.length ? '请选择子模块' : '该方向暂无子模块';
   setChoices(input('module'), modules, placeholder, module);
   input('module').disabled = !selected || !modules.length;
+  refreshTopicEditor();
   const hint = $('#entry-category-help');
   if (hint) {
     hint.hidden = !selected || modules.length > 0;
@@ -735,6 +926,7 @@ async function openEditor(paper) {
   const employee = await requireEmployee();
   if (!employee) return;
   active = paper;
+  draftTopics = [...(paper?.tags || [])];
   const creating = !paper;
   const dialog = $('#editor');
   dialog.dataset.employee = employee;
@@ -753,7 +945,7 @@ async function openEditor(paper) {
   }
   if (creating) {
     const specs = Object.fromEntries(schema.map(field => [field[0], field]));
-    for (const key of ['title','url','direction','module']) fields.append(editorField(specs[key], '', true));
+    for (const key of ['title','url','direction','module','owner']) fields.append(editorField(specs[key], key === 'owner' ? employee : '', true));
     const hint = el('div');
     hint.id = 'entry-category-help';
     const hintText = el('span');
@@ -767,9 +959,11 @@ async function openEditor(paper) {
     fields.append(hint);
   } else {
     for (const spec of schema) {
-      if (spec[0] !== 'owner') fields.append(editorField(spec, paper[spec[0]], false));
+      const key = spec[0];
+      fields.append(editorField(spec, key === 'owner' ? (paper.owner || employee) : paper[key], false));
     }
   }
+  fields.append(createTopicEditor());
   const currentModule = $('#module').value;
   const parents = currentModule ? data.directions.filter(d => registeredModules(d).includes(currentModule)) : [];
   const contextualDirection = direction || (parents.length === 1 ? parents[0] : '');
@@ -783,7 +977,7 @@ async function openEditor(paper) {
   notice.hidden = true;
   input('url').closest('label').after(notice);
   input('url').addEventListener('input', scheduleDuplicateCheck);
-  input('module').addEventListener('change', scheduleDuplicateCheck);
+  input('module').addEventListener('change', () => { refreshTopicEditor(); scheduleDuplicateCheck(); });
   dialog.showModal();
   input(creating ? 'title' : 'short_name').focus();
 }
@@ -844,43 +1038,14 @@ function scheduleDuplicateCheck() {
 
 $('#editor').addEventListener('close', stopDuplicateCheck);
 
-let duplicateListRevision = 0;
-$('#show-duplicates').onclick = async () => {
-  const revision = ++duplicateListRevision;
-  const dialog = $('#duplicate-dialog');
-  const list = $('#duplicate-groups');
-  const status = $('#duplicate-summary');
-  list.replaceChildren();
-  status.textContent = '正在查重…';
-  dialog.showModal();
-  try {
-    const {groups} = await request('/api/papers/duplicates');
-    if (revision !== duplicateListRevision) return;
-    const content = document.createDocumentFragment();
-    for (const group of groups) {
-      const section = el('section');
-      const first = group.papers[0];
-      section.append(el('h3', [first.direction, first.module].join(' / ') + ' · ' + group.papers.length + ' 条记录'));
-      const records = el('ul');
-      for (const paper of group.papers) records.append(duplicateRecord(paper));
-      section.append(records);
-      content.append(section);
-    }
-    list.replaceChildren(content);
-    status.textContent = groups.length ? '共 ' + groups.length + ' 组，可打开记录核对。' : '各模块内均未发现重复的原文链接。';
-  } catch (error) {
-    if (revision === duplicateListRevision) status.textContent = error.message;
-  }
-};
-$('#duplicate-close').onclick = () => $('#duplicate-dialog').close();
-
 function revealPaperFromLink() {
   const id = new URLSearchParams(location.search).get('paper');
   if (id === null) return;
   const index = [...data.papers].sort(comparePublication).findIndex(paper => String(paper.id) === id);
   if (index === -1) { err(Error('这条论文记录已删除或不存在。')); return; }
   direction = '';
-  $('#search').value = $('#reading').value = $('#importance').value = $('#module').value = '';
+  for (const id of ['search','reading','importance','module','year-filter','owner-filter','tag-filter']) $('#' + id).value = '';
+  updateTableFilters();
   paintState($('#reading'),'reading');
   paintState($('#importance'),'importance');
   nav();
@@ -928,7 +1093,15 @@ $('#form').onsubmit = async event => {
     formError(Error('请选择已有研究方向和该方向下的子模块。'));
     return;
   }
-  const payload = {...(active || {reading:'未读', importance:'一般'}), ...values, title, url, direction:parent, module};
+  const owner = values.owner.trim();
+  const ownerEdited = creating || owner !== active.owner;
+  if (ownerEdited && !validOwner(owner)) {
+    formError(Error('请填写 1 至 80 个字符的归属人姓名或工号。'));
+    input('owner').focus();
+    return;
+  }
+  const payload = {...(active || {reading:'未读', importance:'一般'}), ...values, title, url, direction:parent, module, tags:draftTopics};
+  if (ownerEdited) payload.new_owner = owner;
   const submittedRevision = duplicateRevision;
   $('#submit').disabled = true;
   try {
@@ -968,11 +1141,11 @@ function updateDeleteChoices(parent, module) {
   $('#delete-child').disabled = !deletingModule || !selected;
   const child = $('#delete-child').value;
   const target = deletingModule ? child : selected;
-  const used = target ? data.papers.filter(p => p.direction === selected && (!deletingModule || p.module === child)).length : 0;
+  const used = target ? data.papers.filter(p => hasTopic(p, selected, deletingModule ? child : '')).length : 0;
   const message = $('#category-explanation');
   message.textContent = '';
   if (used) {
-    message.textContent = '还有 ' + used + ' 条论文使用这个' + (deletingModule ? '子模块' : '方向') + '，请先调整这些论文的归属。';
+    message.textContent = '还有 ' + used + ' 条论文使用这个' + (deletingModule ? '子模块' : '方向') + '，请先调整这些论文的分类或专题标签。';
   } else if (target && deletingModule) {
     message.textContent = '将删除“' + selected + '”下的空子模块“' + child + '”。';
   } else if (target) {
@@ -1032,16 +1205,29 @@ $('#category-form').onsubmit = async event => {
 
 $('#remove').onclick=()=>{if(active){$('#deletetitle').textContent=active.short_name||active.title;$('#confirmation').showModal();}};
 $('#confirmdelete').onclick=async()=>{if(!active)return;$('#confirmdelete').disabled=true;try{await request('/api/papers/'+active.id,'DELETE',{version:active.version});$('#confirmation').close();$('#editor').close();await reload();toast('记录已删除');}catch(ex){$('#confirmation').close();formError(ex);}finally{$('#confirmdelete').disabled=false;}};
-$('#keep').onclick=()=>$('#confirmation').close();$('#cancel').onclick=$('#close').onclick=()=>$('#editor').close();$('#create').onclick=()=>openEditor(null);$('#refresh').onclick=()=>{checkCategorySession();reload().catch(err);};$('#search').oninput=render;
+$('#keep').onclick=()=>$('#confirmation').close();$('#cancel').onclick=$('#close').onclick=()=>$('#editor').close();$('#create').onclick=()=>openEditor(null);$('#search').oninput=render;
 choices($('#reading'),statuses,'全部状态');choices($('#importance'),levels,'全部级别');paintState($('#importance'), 'importance'); paintState($('#reading'), 'reading');
-for (const id of ['reading', 'importance', 'module']) {
-  $('#'+id).onchange = () => { if (id !== 'module') paintState($('#'+id), id); render(); };
+for (const id of ['reading', 'importance', 'module', 'year-filter', 'owner-filter', 'tag-filter']) {
+  $('#'+id).onchange = () => { if (id === 'reading' || id === 'importance') paintState($('#'+id), id); render(); };
 }
-async function recheckSession() {
-  if (!document.hidden && employeeId && await syncEmployee()) await checkCategorySession();
+let automaticRefreshRunning = false;
+async function refreshWorkspace() {
+  if (automaticRefreshRunning || document.hidden || !employeeId || window.paperdeskGate.leaving) return;
+  automaticRefreshRunning = true;
+  try {
+    if (!await syncEmployee() || document.hidden || window.paperdeskGate.leaving) return;
+    await Promise.all([checkCategorySession(), reload({background:true})]);
+  } catch (error) {
+    if (!window.paperdeskGate.leaving && ($('#error').hidden || $('#error').dataset.automatic)) {
+      err(error instanceof TypeError ? Error('暂时无法连接登记台，恢复连接后将自动更新。') : error);
+      $('#error').dataset.automatic = 'true';
+    }
+  } finally {
+    automaticRefreshRunning = false;
+  }
 }
-document.addEventListener('visibilitychange', () => recheckSession().catch(err));
-window.setInterval(() => recheckSession().catch(err), 60000);
+document.addEventListener('visibilitychange', refreshWorkspace);
+window.setInterval(refreshWorkspace, 60000);
 
 async function initializeWorkspace() {
   if (window.paperdeskGate.leaving) return;
@@ -1052,7 +1238,8 @@ async function initializeWorkspace() {
     return;
   }
   document.body.hidden = false;
-  checkCategorySession();
+  if (!catalogLinkRequested()) checkCategorySession();
   reload().then(() => { if (!window.paperdeskGate.leaving) revealPaperFromLink(); }).catch(err);
 }
 const initialEmployee = initializeWorkspace();
+initialEmployee.then(openCatalogFromLink).catch(err);

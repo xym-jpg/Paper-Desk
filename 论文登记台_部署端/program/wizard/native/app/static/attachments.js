@@ -76,7 +76,11 @@ window.paperAttachments = (() => {
     fileInput.type = 'file';
     fileInput.accept = acceptedFiles;
     fileInput.hidden = true;
-    const upload = button('上传文件', () => fileInput.click());
+    const upload = button('上传文件', () => {
+      fileInput.dataset.choosingFile = 'true';
+      fileInput.click();
+    });
+    fileInput.addEventListener('cancel', () => { delete fileInput.dataset.choosingFile; });
     upload.title = '单个文件最大 20 MB';
     actions.append(toggle, upload, fileInput);
     heading.append(actions);
@@ -153,6 +157,7 @@ window.paperAttachments = (() => {
     });
 
     fileInput.addEventListener('change', () => {
+      delete fileInput.dataset.choosingFile;
       const file = fileInput.files[0];
       fileInput.value = '';
       if (!file) return;
@@ -172,6 +177,7 @@ window.paperAttachments = (() => {
       list.replaceChildren();
       for (const item of items) {
         const row = element('li', 'attachment-row');
+        row.dataset.attachmentId = item.id;
         const isFile = item.kind === 'file';
         const label = item.name || item.filename || item.url;
         const address = endpoint + '/' + encodeURIComponent(item.id);
