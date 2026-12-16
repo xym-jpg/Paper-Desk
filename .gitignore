@@ -1,6 +1,8 @@
 # Site settings, credentials, and archives
 site.json
 client.json
+client-build.json
+known_hosts
 *.key
 *.pem
 *.pfx
@@ -18,6 +20,7 @@ client.json
 *.db
 *.db-*
 *.xlsx
+!/论文登记台_部署端/program/wizard/native/app/paper-import.xlsx
 backups/
 output/
 __pycache__/

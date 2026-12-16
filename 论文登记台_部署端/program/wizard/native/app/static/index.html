@@ -28,6 +28,7 @@
 <p id="summary" aria-live="polite"></p>
 </div>
 <div class="toolbar">
+<button type="button" id="import-open">批量导入</button>
 <button class="primary" id="create">＋ 登记论文</button>
 </div>
 </div>
@@ -83,6 +84,37 @@
     <div id="login-error" role="alert" hidden></div>
     <div class="dialog-actions"><span></span><button id="login-cancel" type="button">取消</button><button id="login-submit" class="primary" type="submit">登录</button></div>
   </form>
+</dialog>
+<dialog id="import-dialog" aria-labelledby="import-title">
+  <div class="dialog-head">
+    <h2 id="import-title">Excel 批量导入</h2>
+    <a id="import-template" href="/api/papers/import-template" download="论文批量导入模板.xlsx">下载 Excel 模板</a>
+  </div>
+  <div class="import-body">
+    <p>每行填写一篇论文，必填<strong>论文名称、原文链接、调研方向、调研模块</strong>。可从模板的「分类对照」复制本站已有分类。</p>
+    <p class="import-hint">归属人留空时使用当前工号，阅读状态默认未读，重要性默认一般。</p>
+    <div class="import-picker">
+      <input type="file" id="import-file" accept=".xlsx" hidden>
+      <button id="import-pick" type="button">选择 Excel 文件</button>
+      <span id="import-name">仅支持 .xlsx，每次最多 500 篇、5 MB</span>
+    </div>
+    <div class="import-summary">
+      <strong id="import-status" role="status"></strong>
+      <label id="import-filter" hidden><input id="import-issues" type="checkbox">只看跳过的行</label>
+    </div>
+    <p id="import-error" role="alert" hidden></p>
+    <div id="import-results" hidden>
+      <table aria-label="导入预览">
+        <thead><tr><th>行号</th><th>论文名称与原文链接</th><th>方向与模块</th><th>归属人</th><th>检查结果</th></tr></thead>
+        <tbody id="import-rows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="dialog-actions">
+    <span>只新增通过检查的论文，跳过重复和错误行。</span>
+    <button id="import-cancel" type="button">取消</button>
+    <button id="import-submit" class="primary" type="button" disabled>确认导入</button>
+  </div>
 </dialog>
 <dialog id="editor" aria-labelledby="caption"><form id="form">
 <div class="dialog-head">

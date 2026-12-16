@@ -1,6 +1,7 @@
 """Exercise the public paper API against an isolated, temporary registry."""
 from contextlib import closing
 from http.client import HTTPConnection
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -9,11 +10,12 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 APP = Path(__file__).resolve().parents[1] / '论文登记台_部署端/program/wizard/native/app'
 sys.path.insert(0, str(APP))
 import excel_backup
+import excel_import
 import native_site
 import paper_app
 
@@ -24,7 +26,7 @@ SAME_DIRECTION = {'direction': '长序列', 'module': '上下文并行'}
 PAPER = dict(PRIMARY, title='示例论文', url='https://example.org/paper')
 
 
-class PaperTopicsTest(unittest.TestCase):
+class RegistryTestCase(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -48,23 +50,31 @@ class PaperTopicsTest(unittest.TestCase):
         self.cookie = ''
         self.request('POST', '/api/employee-session', {'employee_id': 'tester'})
 
-    def request(self, method, path, payload=None, expected=200):
+    def request(self, method, path, payload=None, expected=200, *, headers=None):
         host, port = self.server.server_address
-        headers = {'Origin': f'http://{host}:{port}', 'Content-Type': 'application/json',
-                   'Cookie': self.cookie}
-        body = None if payload is None else json.dumps(payload).encode()
+        headers = {'Origin': f'http://{host}:{port}', 'Cookie': self.cookie, **(headers or {})}
+        if isinstance(payload, bytes):
+            headers['Content-Type'] = excel_import.MIME
+            body = payload
+        else:
+            headers['Content-Type'] = 'application/json'
+            body = None if payload is None else json.dumps(payload).encode()
         with closing(HTTPConnection(host, port, timeout=5)) as conn:
             conn.request(method, path, body, headers)
             response = conn.getresponse()
-            result = json.loads(response.read())
-            self.assertEqual(response.status, expected, result)
+            data = response.read()
+            self.assertEqual(response.status, expected, data[:500])
             if response.getheader('Set-Cookie'):
                 self.cookie = response.getheader('Set-Cookie').split(';')[0]
-            return result
+            if response.headers.get_content_type() == excel_import.MIME:
+                return data
+            return json.loads(data)
 
     def create(self, **overrides):
         return self.request('POST', '/api/papers', dict(PAPER, **overrides), 201)
 
+
+class PaperTopicsTest(RegistryTestCase):
     def test_multiple_topics_share_one_record(self):
         alias = {'direction': ' agent-推理 ', 'module': 'kv-缓存'}
         paper = self.create(tags=[PRIMARY, EXTRA, SAME_DIRECTION, alias], new_owner='甲、乙')
@@ -133,3 +143,57 @@ class PaperTopicsTest(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0].findall('{*}c')[-1].findtext('.//{*}t'), '其他专题标签')
         self.assertEqual(rows[1].findall('{*}c')[-1].findtext('.//{*}t'), 'Agent-推理-KV-缓存')
+
+
+class ExcelImportTest(RegistryTestCase):
+    def workbook(self, *rows):
+        """Fill the actual downloaded template, keeping the server's headers and catalog."""
+        template = self.request('GET', '/api/papers/import-template')
+        result = BytesIO()
+        part = 'xl/worksheets/sheet1.xml'
+        with ZipFile(BytesIO(template)) as source, ZipFile(result, 'w', ZIP_DEFLATED) as dest:
+            catalog = ElementTree.fromstring(source.read('xl/worksheets/sheet3.xml'))
+            self.assertIn('Agent-推理-KV-缓存', list(catalog.itertext()))
+            sheet = ElementTree.fromstring(source.read(part))
+            for number, values in enumerate(rows, 7):
+                for column, value in values.items():
+                    cell = sheet.find(f".//{{*}}c[@r='{column}{number}']")
+                    cell.set('t', 'str')
+                    ElementTree.SubElement(cell, '{' + excel_backup.SPREADSHEET + '}v').text = value
+            for name in source.namelist():
+                dest.writestr(name, ElementTree.tostring(sheet, encoding='utf-8')
+                              if name == part else source.read(name))
+        return result.getvalue()
+
+    def test_preview_then_import_only_valid_unique_rows(self):
+        row = dict(B=PAPER['title'], C=PAPER['url'], D=PRIMARY['direction'], E=PRIMARY['module'],
+                   I='2026-01-02', J='Agent-推理-KV-缓存')
+        content = self.workbook(row, row, dict(row, C='无效链接'))
+        preview = self.request('POST', '/api/papers/import-preview', content)
+        self.assertEqual(preview['ready'], 1)
+        self.assertEqual([(r['row'], r['status']) for r in preview['rows']],
+                         [(7, 'ready'), (8, 'duplicate'), (9, 'invalid')])
+        self.assertEqual(self.request('GET', '/api/papers')['papers'], [])
+        result = self.request('POST', '/api/papers/import', content, 201,
+                              headers={'X-Paperdesk-Preview': preview['preview']})
+        self.assertEqual(result, {'imported': 1, 'skipped': 2})
+        paper, = self.request('GET', '/api/papers')['papers']
+        self.assertEqual(paper['owner'], 'tester')
+        self.assertEqual(paper['tags'], [EXTRA])
+        self.assertEqual(paper['published'], '2026-01-02')
+        self.assertEqual(self.request('POST', '/api/papers/import-preview', content)['ready'], 0)
+
+    def test_stale_preview_does_not_partially_import(self):
+        row = dict(B=PAPER['title'], C=PAPER['url'], D=PRIMARY['direction'], E=PRIMARY['module'])
+        content = self.workbook(row, dict(row, B='第二篇', C='https://example.org/other'))
+        preview = self.request('POST', '/api/papers/import-preview', content)
+        self.assertEqual(preview['ready'], 2)
+        existing = self.create()
+        self.request('POST', '/api/papers/import', content, 409,
+                     headers={'X-Paperdesk-Preview': preview['preview']})
+        self.assertEqual(self.request('GET', '/api/papers')['papers'], [existing])
+
+    def test_template_and_preview_require_login(self):
+        self.cookie = ''
+        self.request('GET', '/api/papers/import-template', expected=401)
+        self.request('POST', '/api/papers/import-preview', b'no session', 401)

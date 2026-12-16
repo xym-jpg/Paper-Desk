@@ -681,3 +681,53 @@ button:disabled { cursor: not-allowed; }
 .editor-topics legend { padding:0 4px; color:var(--ink); font-size:13px; }
 .editor-topics select { width:100%; margin-top:7px; }
 #tag-filter { min-width:105px; max-width:min(245px, 70vw); }
+
+.titlebar { flex-wrap:wrap; }
+.toolbar { flex-shrink:0; }
+#import-dialog { width:min(860px,94vw); }
+#import-dialog[open] { display:flex; flex-direction:column; }
+#import-template { color:var(--ink); font-weight:600; font-size:14px; text-underline-offset:4px; }
+.import-body { padding:18px 22px; overflow:auto; font-size:14px; line-height:1.65; }
+.import-body p { margin:0; }
+.import-hint, #import-name, #import-dialog .dialog-actions span {
+  color:#59695f; font-size:13px; overflow-wrap:anywhere;
+}
+.import-picker {
+  display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:16px;
+  background:#f3f6f2; padding:16px; border:1px dashed #b5c6b9; border-radius:8px;
+}
+.import-summary { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+#import-status:not(:empty), #import-filter, #import-error { margin-top:14px; }
+#import-filter { font-size:13px; }
+#import-error, #import-rows tr[data-status="invalid"] td:last-child { color:#973a2d; }
+#import-results { margin-top:10px; border:1px solid var(--line); border-radius:7px; max-height:38vh; overflow:auto; }
+#import-results table { table-layout:fixed; }
+#import-results th { position:sticky; top:0; }
+#import-results th:first-child { width:56px; }
+#import-results th:nth-child(2) { width:33%; }
+#import-results th:nth-child(3) { width:19%; }
+#import-results th:nth-child(4) { width:14%; }
+#import-results td { overflow-wrap:anywhere; vertical-align:top; width:auto; }
+#import-rows small { display:block; color:var(--muted); font-size:12px; }
+#import-rows td:last-child { color:var(--ink); }
+#import-rows tr[data-status="duplicate"] td:last-child { color:#88580d; }
+@media(max-width:800px) {
+  #import-results table, #import-rows { display:block; min-width:0; }
+  #import-results thead { display:none; }
+  #import-rows tr {
+    display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 12px;
+    padding:12px; border-bottom:1px solid var(--line);
+  }
+  #import-rows td { padding:0; border:0; grid-column:2; }
+  #import-rows td:first-child { grid-column:1; grid-row:1; color:var(--muted); }
+  #import-rows td:first-child::before { content:"第 "; }
+  #import-rows td:first-child::after { content:" 行"; }
+  #import-rows td:nth-child(3)::before { content:"分类　"; color:var(--muted); }
+  #import-rows td:nth-child(4)::before { content:"归属人　"; color:var(--muted); }
+  #import-rows td:last-child { font-weight:600; }
+}
+@media(max-width:550px) {
+  #import-dialog h2 { font-size:18px; }
+  .import-body { padding:12px; }
+  #import-dialog .dialog-actions span { flex:1 0 100%; }
+}

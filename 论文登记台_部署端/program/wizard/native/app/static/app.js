@@ -922,6 +922,121 @@ function updateEditorCategories(parent, module) {
   }
 }
 
+// The two requests use the same File. No draft file is kept on the server.
+function setupPaperImport() {
+  const dialog = $('#import-dialog');
+  const fileInput = $('#import-file');
+  const pick = $('#import-pick');
+  const submit = $('#import-submit');
+  const cancel = $('#import-cancel');
+  const status = $('#import-status');
+  const error = $('#import-error');
+  const results = $('#import-results');
+  const rows = $('#import-rows');
+  const issues = $('#import-issues');
+  const hint = $('#import-name').textContent;
+  let file, preview;
+
+  function reset() {
+    file = preview = null;
+    fileInput.value = '';
+    $('#import-name').textContent = hint;
+    pick.textContent = '选择 Excel 文件';
+    submit.textContent = '确认导入';
+    submit.disabled = true;
+    status.textContent = '';
+    results.hidden = error.hidden = $('#import-filter').hidden = true;
+    issues.checked = false;
+    rows.replaceChildren();
+  }
+
+  function showRows() {
+    const fragment = document.createDocumentFragment();
+    for (const row of preview.rows) {
+      if (issues.checked && row.status === 'ready') continue;
+      const tr = el('tr');
+      tr.dataset.status = row.status;
+      const title = el('td', row.title || '未填写名称');
+      title.append(el('small', row.url));
+      const message = {ready:'', invalid:'错误　', duplicate:'重复　'}[row.status] + row.message;
+      tr.append(el('td', row.row), title, el('td', [row.direction, row.module].filter(Boolean).join(' / ')),
+                el('td', row.owner), el('td', message));
+      fragment.append(tr);
+    }
+    rows.replaceChildren(fragment);
+    results.scrollTop = 0;
+  }
+
+  async function upload(commit) {
+    pick.disabled = cancel.disabled = submit.disabled = true;
+    status.textContent = commit ? '正在导入…' : '正在检查表格…';
+    error.hidden = true;
+    try {
+      const headers = {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
+      if (commit) headers['X-Paperdesk-Preview'] = preview.preview;
+      const response = await paperWrite(commit ? '/api/papers/import' : '/api/papers/import-preview',
+                                        {method:'POST', headers, body:file});
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || '导入失败，请重新选择文件。');
+      if (commit) {
+        dialog.close();
+        toast('已导入 ' + result.imported + ' 篇，跳过 ' + result.skipped + ' 行');
+        await reload().catch(err);
+        return;
+      }
+      preview = result;
+      const duplicates = result.rows.filter(r => r.status === 'duplicate').length;
+      const invalid = result.rows.length - result.ready - duplicates;
+      status.textContent = '可导入 ' + result.ready + ' 篇，重复 ' + duplicates + ' 行，错误 ' + invalid + ' 行';
+      $('#import-filter').hidden = !result.ready || result.ready === result.rows.length;
+      submit.textContent = result.ready ? '确认导入 ' + result.ready + ' 篇' : '无可导入论文';
+      showRows();
+      results.hidden = false;
+    } catch (e) {
+      preview = null;
+      status.textContent = '';
+      error.hidden = false;
+      error.textContent = e instanceof TypeError || e instanceof SyntaxError
+        ? (commit ? '未收到导入结果，请刷新列表核对后再试。' : '检查失败，请确认连接后重新选择文件。')
+        : e.message;
+      results.hidden = $('#import-filter').hidden = true;
+      submit.textContent = '确认导入';
+    } finally {
+      pick.disabled = cancel.disabled = false;
+      submit.disabled = !preview?.ready;
+    }
+  }
+
+  $('#import-open').onclick = async () => {
+    const employee = await requireEmployee();
+    if (!employee) return;
+    reset();
+    dialog.dataset.employee = employee;
+    dialog.showModal();
+  };
+  pick.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    const selected = fileInput.files[0];
+    if (!selected) return;
+    reset();
+    file = selected;
+    $('#import-name').textContent = file.name;
+    pick.textContent = '重新选择文件';
+    if (!/\.xlsx$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
+      error.hidden = false;
+      error.textContent = '请选择不超过 5 MB 的 .xlsx 文件。';
+      return;
+    }
+    upload(false);
+  };
+  issues.onchange = showRows;
+  dialog.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
+  dialog.onclose = reset;
+  cancel.onclick = () => dialog.close();
+  submit.onclick = () => upload(true);
+}
+setupPaperImport();
+
 async function openEditor(paper) {
   const employee = await requireEmployee();
   if (!employee) return;

@@ -83,6 +83,7 @@ function Get-UploadList([ValidateSet('Check','Deploy','Uninstall')][string]$Oper
         'wizard/native/install.sh','wizard/native/install.py','wizard/native/backup.py','wizard/native/device_access.py',
         'wizard/native/app/native_site.py','wizard/native/app/paper_app.py','wizard/native/app/paper_identity.py','wizard/native/app/category_auth.py',
         'wizard/native/app/attachments.py','wizard/native/app/excel_backup.py','wizard/native/app/static/index.html',
+        'wizard/native/app/excel_import.py','wizard/native/app/paper-import.xlsx',
         'wizard/native/app/static/login.html','wizard/native/app/static/login.css','wizard/native/app/static/login.js',
         'wizard/native/app/static/app.js','wizard/native/app/static/style.css','wizard/native/app/static/attachments.js',
         'wizard/native/app/static/attachments.css','wizard/native/probe.py','wizard/native/team_endpoint.py',

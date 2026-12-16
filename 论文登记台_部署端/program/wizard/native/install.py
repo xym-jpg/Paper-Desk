@@ -37,6 +37,7 @@ FILES = ('wizard/native/install.py', 'wizard/native/install.sh', 'wizard/native/
          'wizard/native/probe.py', 'wizard/native/team_endpoint.py', 'wizard/native/device_access.py') + tuple('wizard/native/app/' + name for name in
          ('native_site.py', 'paper_app.py', 'attachments.py', 'category_auth.py', 'excel_backup.py',
           'employee_auth.py', 'backup_feed.py', 'paper_seed.py', 'paper_identity.py',
+          'excel_import.py', 'paper-import.xlsx',
           'static/index.html', 'static/app.js', 'static/style.css', 'static/attachments.js',
           'static/attachments.css', 'static/login.html', 'static/login.css', 'static/login.js'))
 ENV = {'PATH': '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
@@ -62,11 +63,15 @@ CATALOG_LOGIN_MANIFEST = '920b93e8e368bde8f2123683385742e4befdef9dfd1f24528cb2c1
 TABLE_UPDATE_MANIFEST = '5f2de73ae5d72e236a717aedfcd1b51a8bd4767d5901d01b0b0ca907862dda4e'
 TAGS_BUNDLE_MANIFEST = 'c3e2e9b889211ea434d82609263720f80e35f6654a271e003223b09d1041b125'
 EMPLOYEE_BUNDLE_MANIFEST = '57f992e8ebc74543756e132cd401c6c1ef700c7412000133c1d272cdfdfcd573'
+# Exact deployed bytes of the previous multi-topic Git release (b810c8f).
+TOPICS_GIT_MANIFEST = '17c382d68985e8ead9efb4b561a46f97d1632279e0456430a159c4f44a3a3a09'
+TOPICS_GIT_SEEDED_MANIFEST = '3428f1a8033164f0a0ce0966da7c8a94161270d4ac427b6cf823a83fae098575'
 MODERN_RELEASES = (V9_MANIFEST, V10_11_MANIFEST, V12_MANIFEST, SSH_COMPAT_MANIFEST,
                    SHARED_SSH_MANIFEST, PERSONAL_SSH_MANIFEST,
                    EMPLOYEE_LOGIN_V1_MANIFEST, EMPLOYEE_BUNDLE_MANIFEST,
                    GIT_INITIAL_MANIFEST, GIT_INITIAL_SEEDED_MANIFEST,
-                   CATALOG_LOGIN_MANIFEST, TABLE_UPDATE_MANIFEST, TAGS_BUNDLE_MANIFEST)
+                   CATALOG_LOGIN_MANIFEST, TABLE_UPDATE_MANIFEST, TAGS_BUNDLE_MANIFEST,
+                   TOPICS_GIT_MANIFEST, TOPICS_GIT_SEEDED_MANIFEST)
 KNOWN_RELEASES = (V3_MANIFEST, V4_MANIFEST, V5_MANIFEST, V6_MANIFEST) + MODERN_RELEASES
 ACCESS = 'employee-v1'
 DEFAULT_TEAM_PORT = 17443

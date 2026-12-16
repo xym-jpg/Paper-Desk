@@ -1,15 +1,18 @@
 """SQLite storage and paper API for the native service."""
+import hashlib
 import json
+import re
 import sqlite3
 import unicodedata
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import attachments
 import category_auth
 import employee_auth
+import excel_import
 import paper_identity
 
 BASE = Path(__file__).resolve().parent
@@ -196,8 +199,9 @@ def initialize():
         save_catalog(db, catalog)
 
 
-def paper_classification(db, paper):
-    catalog = load_catalog(db)
+def paper_classification(db, paper, catalog=None):
+    if catalog is None:
+        catalog = load_catalog(db)
     direction = find_name(catalog['directions'], paper['direction'])
     if direction is None:
         raise ValueError('请先新增该方向。')
@@ -241,6 +245,57 @@ def save_paper_tags(db, ident, paper, data):
     db.execute('DELETE FROM paper_tags WHERE paper_id=?', (ident,))
     db.executemany('INSERT INTO paper_tags (paper_id,direction,module) VALUES (?,?,?)',
                    ((ident, direction, module) for direction, module in sorted(selected)))
+
+
+def prepare_import(db, records, actor):
+    catalog = load_catalog(db)
+    topics = {}
+    for direction in catalog['directions']:
+        for module in catalog['modules'][direction]:
+            label = f'{direction}-{module}'.casefold()
+            # A hyphen inside a name can make two distinct pairs look the same.
+            topics[label] = None if label in topics else {'direction': direction, 'module': module}
+    existing = {paper_identity.scoped_url_key(p) for p in identity_rows(db)}
+    first_row = {}
+    ready, rows = [], []
+    for number, data, error in records:
+        summary = {'row': number, 'title': data.get('title', ''), 'direction': data.get('direction', ''),
+                   'module': data.get('module', ''), 'owner': data.get('owner') or actor,
+                   'url': data.get('url', '')}
+        rows.append(summary)
+        try:
+            if error:
+                raise ValueError(error)
+            missing = [name for name, field in excel_import.REQUIRED.items() if not data.get(field)]
+            if missing:
+                raise ValueError('请填写' + '、'.join(missing) + '。')
+            if data.get('reading') and data['reading'] not in READING:
+                raise ValueError('阅读状态应为未读、在读或已读。')
+            if data.get('importance') and data['importance'] not in PRIORITY:
+                raise ValueError('重要性应为重要、一般或不重要。')
+            paper = validate(dict(data, owner=person_name(summary['owner'])), creating=True)
+            paper_classification(db, paper, catalog)
+            tags = []
+            for label in re.split(r'[、;；\n]', data.get('tags', '')):
+                if not label.strip():
+                    continue
+                topic = topics.get(label.strip().casefold())
+                if topic is None:
+                    raise ValueError(f'专题标签“{label.strip()}”不存在或有歧义，请核对分类对照表。')
+                tags.append(topic)
+        except ValueError as exc:
+            summary.update(status='invalid', message=str(exc))
+            continue
+        key = paper_identity.scoped_url_key(paper)
+        if key in existing:
+            summary.update(status='duplicate', message='该方向和模块已登记相同原文。')
+        elif key in first_row:
+            summary.update(status='duplicate', message=f'与表内第 {first_row[key]} 行重复。')
+        else:
+            first_row[key] = number
+            ready.append((paper, tags))
+            summary.update(status='ready', message='可导入')
+    return rows, ready
 
 
 class CatalogError(Exception):
@@ -377,11 +432,55 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             self.send(503, {'error': '数据库暂时无法写入。'})
 
+    def create_record(self, db, paper, data, actor):
+        ident = insert_paper(db, paper)
+        save_paper_tags(db, ident, paper, data)
+        self.record_change(db, ident, actor, 'paper.create')
+        return ident
+
+    def import_papers(self, db, *, commit):
+        self.signature(db)
+        if self.headers.get_content_type() != excel_import.MIME:
+            raise attachments.RequestError(415, '请上传 .xlsx 文件。')
+        content = self.read_body(excel_import.MAX_BYTES)
+        records = excel_import.read(content)
+        # Parse outside the write lock. Recheck identity, classifications and duplicates
+        # in the same transaction that writes the accepted rows.
+        db.execute('BEGIN IMMEDIATE' if commit else 'BEGIN')
+        actor = self.signature(db)
+        rows, ready = prepare_import(db, records, actor)
+        digest = hashlib.sha256(content)
+        digest.update(json.dumps([actor, rows, ready], ensure_ascii=False, sort_keys=True).encode())
+        preview = digest.hexdigest()
+        if not commit:
+            db.commit()
+            self.send(200, {'preview': preview, 'rows': rows, 'ready': len(ready)})
+            return
+        if self.headers.get('X-Paperdesk-Preview') != preview:
+            raise attachments.RequestError(409, '文件或登记数据已变化，请重新选择文件并核对预览。')
+        if not ready:
+            raise ValueError('没有可导入的新论文。')
+        for paper, tags in ready:
+            self.create_record(db, paper, {'tags': tags}, actor)
+        db.commit()
+        self.send(201, {'imported': len(ready), 'skipped': len(rows) - len(ready)})
+
     def dispatch_registry(self, db, path):
         static_files = {'/style.css': 'text/css', '/app.js': 'text/javascript',
                         '/attachments.js': 'text/javascript', '/attachments.css': 'text/css'}
         if self.command == 'GET' and path in static_files:
             self.serve_static(path[1:], static_files[path])
+            return
+        if path == '/api/papers/import-template' and self.command == 'GET':
+            filename = quote('论文批量导入模板.xlsx')
+            self.send(200, excel_import.template(load_catalog(db)), excel_import.MIME,
+                      {'Content-Disposition': f"attachment; filename*=UTF-8''{filename}"})
+            return
+        if path in ('/api/papers/import-preview', '/api/papers/import'):
+            if self.command != 'POST':
+                self.send(405, {'error': '操作不支持。'})
+                return
+            self.import_papers(db, commit=path.endswith('/import'))
             return
         if path == '/api/category-session':
             category_auth.session_endpoint(self, db)
@@ -469,9 +568,7 @@ class Handler(BaseHTTPRequestHandler):
             paper = validate(data, creating=True)
             paper_classification(db, paper)
             check_identity(db, paper)
-            ident = insert_paper(db, paper)
-            save_paper_tags(db, ident, paper, data)
-            self.record_change(db, ident, actor, 'paper.create')
+            ident = self.create_record(db, paper, data, actor)
             created = dict(db.execute('SELECT * FROM papers WHERE id=?', (ident,)).fetchone())
             created['attachments'] = []
             created['tags'] = read_paper_tags(db, ident).get(ident, [])
